@@ -41,14 +41,20 @@
   <section id="setup">
     <p>한 줄에 한 명씩, 또는 쉼표로 구분해 적어 주세요.</p>
     <fieldset class="mode">
-      <legend>뽑는 방식</legend>
-      <label><input type="radio" name="mode" value="split" checked> 형제·자매 따로</label>
-      <label><input type="radio" name="mode" value="mixed"> 모두 합쳐서</label>
+      <legend>나눠서 뽑기</legend>
+      <label><input type="checkbox" id="byGender"> 형제 / 자매</label>
+      <label><input type="checkbox" id="byAge"> 청년 / 대학생</label>
     </fieldset>
+    <p id="modeHint" style="margin-top:10px"></p>
     <h2><label for="inM">형제</label></h2>
     <textarea id="inM"></textarea>
     <h2><label for="inF">자매</label></h2>
     <textarea id="inF"></textarea>
+    <div id="uniBox" hidden>
+      <h2><label for="inU">대학생</label></h2>
+      <p style="margin-bottom:10px">위 명단에서 대학생인 사람만 다시 적어 주세요. 나머지는 청년으로 봅니다.</p>
+      <textarea id="inU"></textarea>
+    </div>
     <p class="error" id="error" role="alert"></p>
     <button class="main" id="draw" style="width:100%">뽑기</button>
   </section>
@@ -84,7 +90,7 @@ const LABEL = { M: '형제', F: '자매' };
 const KEY = 'manito-link-v1';
 const $ = id => document.getElementById(id);
 
-// state: { names: {M,F}, pairs: {M: {이름: 마니또}, F: {...}} | null, seen: [이름표] }
+// state: { names: {M, F}, uni: [대학생], by: {gender, age}, pairs: {M: {이름: 마니또}, F: {...}} | null, seen: [] }
 let state = load() || { names: DEFAULTS, pairs: null, seen: [] };
 
 function load() {
@@ -114,33 +120,70 @@ function parse(text) {
   return text.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
 }
 
-function validate(names, mixed) {
-  if (mixed) {
-    const all = [...names.M, ...names.F];
-    if (all.length < 2) return '2명 이상 적어 주세요.';
-    const same = all.find((n, i) => all.indexOf(n) !== i);
-    return same ? `명단에 "${same}"이(가) 두 번 있습니다. 동명이인이면 이름 뒤에 구분을 붙여 주세요.` : '';
-  }
+// 켜 둔 기준별로 묶는다. 기준이 없으면 전체가 한 묶음이다.
+function makeGroups(names, uni, by) {
+  const groups = {};
   for (const g of ['M', 'F']) {
-    const list = names[g];
-    if (list.length === 1) return `${LABEL[g]}가 1명이면 뽑을 수 없습니다. 2명 이상 적어 주세요.`;
-    const dup = list.find((n, i) => list.indexOf(n) !== i);
-    if (dup) return `${LABEL[g]} 명단에 "${dup}"이(가) 두 번 있습니다. 동명이인이면 이름 뒤에 구분을 붙여 주세요.`;
+    for (const name of names[g]) {
+      const label = [by.age && (uni.includes(name) ? '대학생' : '청년'), by.gender && LABEL[g]].filter(Boolean).join(' ') || '전체';
+      (groups[label] ||= []).push({ g, name });
+    }
   }
-  if (!names.M.length && !names.F.length) return '명단을 적어 주세요.';
+  return groups;
+}
+
+function validate(names, uni, by) {
+  const all = [...names.M, ...names.F];
+  if (!all.length) return '명단을 적어 주세요.';
+  if (by.age) {
+    const unknown = uni.filter(n => !all.includes(n));
+    if (unknown.length) return `대학생 칸의 ${unknown.join(', ')}: 형제·자매 명단에 없는 이름입니다.`;
+    const both = uni.find(n => names.M.includes(n) && names.F.includes(n));
+    if (both) return `"${both}"이(가) 형제와 자매 명단에 모두 있습니다. 이름 뒤에 구분을 붙여 주세요.`;
+  }
+  for (const [label, list] of Object.entries(makeGroups(names, uni, by))) {
+    const dup = list.find((p, i) => list.findIndex(q => q.name === p.name) !== i);
+    if (dup) return `명단에 "${dup.name}"이(가) 두 번 있습니다. 동명이인이면 이름 뒤에 구분을 붙여 주세요.`;
+    if (list.length === 1) return `${label}이(가) ${list[0].name} 1명뿐이라 뽑을 수 없습니다. 나누는 기준을 줄이거나 명단을 고쳐 주세요.`;
+  }
   return '';
 }
+
+// 예전 버전에서 저장한 결과도 읽는다
+function getBy(st) {
+  return st.by || { gender: !st.mixed, age: false };
+}
+
+function modeLabel(by) {
+  if (by.gender && by.age) return '청년 형제, 대학생 형제, 청년 자매, 대학생 자매끼리';
+  if (by.gender) return '형제는 형제끼리, 자매는 자매끼리';
+  if (by.age) return '청년은 청년끼리, 대학생은 대학생끼리';
+  return '나누지 않고 모두 합쳐서';
+}
+
+function readBy() {
+  return { gender: $('byGender').checked, age: $('byAge').checked };
+}
+
+function showMode() {
+  $('uniBox').hidden = !readBy().age;
+  $('modeHint').textContent = `${modeLabel(readBy())} 뽑습니다.`;
+}
+$('byGender').onchange = $('byAge').onchange = showMode;
 
 function render() {
   $('setup').hidden = !!state.pairs;
   $('play').hidden = !state.pairs;
   if (!state.pairs) {
-    document.querySelector(`[name=mode][value=${state.mixed ? 'mixed' : 'split'}]`).checked = true;
+    $('byGender').checked = getBy(state).gender;
+    $('byAge').checked = getBy(state).age;
+    $('inU').value = (state.uni || []).join('\n');
+    showMode();
     $('inM').value = state.names.M.join('\n');
     $('inF').value = state.names.F.join('\n');
     return;
   }
-  $('modeText').textContent = state.mixed ? '형제·자매를 합쳐서 뽑았습니다.' : '형제는 형제끼리, 자매는 자매끼리 뽑았습니다.';
+  $('modeText').textContent = `${modeLabel(getBy(state))} 뽑았습니다.`;
   for (const g of ['M', 'F']) {
     const isSeen = n => state.seen.includes(g + n);
     $('cnt' + g).textContent = `${state.names[g].filter(isSeen).length} / ${state.names[g].length}명 전달`;
@@ -217,25 +260,24 @@ function renderMine() {
 
 $('draw').onclick = () => {
   const names = { M: parse($('inM').value), F: parse($('inF').value) };
-  const mixed = document.querySelector('[name=mode]:checked').value === 'mixed';
-  const err = validate(names, mixed);
+  const uni = [...new Set(parse($('inU').value))];
+  const by = readBy();
+  const err = validate(names, uni, by);
   $('error').textContent = err;
   if (err) return;
-  let pairs;
-  if (mixed) {
-    const all = drawPairs([...names.M, ...names.F]);
-    pairs = { M: all, F: all };
-  } else {
-    pairs = { M: drawPairs(names.M), F: drawPairs(names.F) };
+  const pairs = { M: {}, F: {} };
+  for (const list of Object.values(makeGroups(names, uni, by))) {
+    const picked = drawPairs(list.map(p => p.name));
+    for (const p of list) pairs[p.g][p.name] = picked[p.name];
   }
-  state = { names, mixed, pairs, seen: [] };
+  state = { names, uni, by, pairs, seen: [] };
   save();
   render();
   scrollTo(0, 0);
 };
 
 $('reset').onclick = () => openDialog('이미 보낸 링크에는 예전 결과가 남습니다. 다시 뽑으면 모두에게 새로 보내야 합니다.\n다시 뽑을까요?', '지우고 다시', () => {
-  state = { names: state.names, mixed: state.mixed, pairs: null, seen: [] };
+  state = { names: state.names, uni: state.uni, by: getBy(state), pairs: null, seen: [] };
   save();
   render();
   $('dlg').close();
