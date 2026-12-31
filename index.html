@@ -217,6 +217,19 @@ $('reset').onclick = () => openDialog('이미 보낸 링크에는 예전 결과�
 $('no').onclick = () => $('dlg').close();
 $('dlg').addEventListener('close', () => { $('result').textContent = ''; });
 window.addEventListener('hashchange', () => location.reload());
+
+// 명단이 담긴 준비용 링크({M: [...], F: [...]})면 입력칸을 채운다. 이미 뽑은 결과가 있으면 그대로 둔다.
+function readRoster() {
+  try {
+    const d = decode(location.hash.slice(1));
+    return Array.isArray(d.M) && Array.isArray(d.F) ? { M: d.M.map(String), F: d.F.map(String) } : null;
+  } catch (e) { return null; }
+}
+const roster = location.hash.length > 1 ? readRoster() : null;
+if (roster) {
+  if (!state.pairs) state.names = roster;
+  history.replaceState(null, '', location.pathname);
+}
 if (location.hash.length > 1) renderMine(); else render();
 </script>
 </body>
