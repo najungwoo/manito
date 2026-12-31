@@ -20,6 +20,11 @@
   .bar { display: flex; gap: 8px; margin-top: 32px; }
   .bar button { flex: 1; }
   textarea { width: 100%; height: 200px; font: inherit; line-height: 1.6; padding: 12px; border: 1px solid #c4d0c8; border-radius: 10px; background: #fff; color: inherit; }
+  .mode { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border: 0; margin: 24px 0 0; padding: 0; }
+  .mode legend { font-size: 18px; font-weight: 700; padding: 0; margin-bottom: 10px; }
+  .mode label { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px 12px; border: 1px solid #c4d0c8; border-radius: 10px; background: #fff; cursor: pointer; }
+  .mode label:has(:checked) { border-color: #2f6b4f; box-shadow: inset 0 0 0 1px #2f6b4f; font-weight: 700; }
+  .mode input { width: 18px; height: 18px; margin: 0; accent-color: #2f6b4f; flex: none; }
   .error { color: #b3261e; margin-top: 10px; min-height: 1.5em; }
   dialog { border: 0; border-radius: 16px; padding: 28px 22px 22px; width: min(360px, calc(100vw - 32px)); text-align: center; color: inherit; }
   dialog::backdrop { background: rgba(20, 35, 28, .75); }
@@ -34,7 +39,12 @@
   <h1>마니또 뽑기</h1>
 
   <section id="setup">
-    <p>한 줄에 한 명씩, 또는 쉼표로 구분해 적어 주세요. 형제는 형제끼리, 자매는 자매끼리 뽑힙니다.</p>
+    <p>한 줄에 한 명씩, 또는 쉼표로 구분해 적어 주세요.</p>
+    <fieldset class="mode">
+      <legend>뽑는 방식</legend>
+      <label><input type="radio" name="mode" value="split" checked> 형제·자매 따로</label>
+      <label><input type="radio" name="mode" value="mixed"> 모두 합쳐서</label>
+    </fieldset>
     <h2><label for="inM">형제</label></h2>
     <textarea id="inM"></textarea>
     <h2><label for="inF">자매</label></h2>
@@ -44,6 +54,7 @@
   </section>
 
   <section id="play" hidden>
+    <p id="modeText" style="font-weight:700;color:#2f6b4f;margin-bottom:4px"></p>
     <p>이름을 누르면 그 사람 전용 링크가 나옵니다. 본인에게만 보내 주세요.</p>
     <h2>형제 <small id="cntM"></small></h2>
     <div class="grid" id="gridM"></div>
@@ -103,7 +114,13 @@ function parse(text) {
   return text.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
 }
 
-function validate(names) {
+function validate(names, mixed) {
+  if (mixed) {
+    const all = [...names.M, ...names.F];
+    if (all.length < 2) return '2명 이상 적어 주세요.';
+    const same = all.find((n, i) => all.indexOf(n) !== i);
+    return same ? `명단에 "${same}"이(가) 두 번 있습니다. 동명이인이면 이름 뒤에 구분을 붙여 주세요.` : '';
+  }
   for (const g of ['M', 'F']) {
     const list = names[g];
     if (list.length === 1) return `${LABEL[g]}가 1명이면 뽑을 수 없습니다. 2명 이상 적어 주세요.`;
@@ -118,10 +135,12 @@ function render() {
   $('setup').hidden = !!state.pairs;
   $('play').hidden = !state.pairs;
   if (!state.pairs) {
+    document.querySelector(`[name=mode][value=${state.mixed ? 'mixed' : 'split'}]`).checked = true;
     $('inM').value = state.names.M.join('\n');
     $('inF').value = state.names.F.join('\n');
     return;
   }
+  $('modeText').textContent = state.mixed ? '형제·자매를 합쳐서 뽑았습니다.' : '형제는 형제끼리, 자매는 자매끼리 뽑았습니다.';
   for (const g of ['M', 'F']) {
     const isSeen = n => state.seen.includes(g + n);
     $('cnt' + g).textContent = `${state.names[g].filter(isSeen).length} / ${state.names[g].length}명 전달`;
@@ -198,17 +217,25 @@ function renderMine() {
 
 $('draw').onclick = () => {
   const names = { M: parse($('inM').value), F: parse($('inF').value) };
-  const err = validate(names);
+  const mixed = document.querySelector('[name=mode]:checked').value === 'mixed';
+  const err = validate(names, mixed);
   $('error').textContent = err;
   if (err) return;
-  state = { names, pairs: { M: drawPairs(names.M), F: drawPairs(names.F) }, seen: [] };
+  let pairs;
+  if (mixed) {
+    const all = drawPairs([...names.M, ...names.F]);
+    pairs = { M: all, F: all };
+  } else {
+    pairs = { M: drawPairs(names.M), F: drawPairs(names.F) };
+  }
+  state = { names, mixed, pairs, seen: [] };
   save();
   render();
   scrollTo(0, 0);
 };
 
 $('reset').onclick = () => openDialog('이미 보낸 링크에는 예전 결과가 남습니다. 다시 뽑으면 모두에게 새로 보내야 합니다.\n다시 뽑을까요?', '지우고 다시', () => {
-  state = { names: state.names, pairs: null, seen: [] };
+  state = { names: state.names, mixed: state.mixed, pairs: null, seen: [] };
   save();
   render();
   $('dlg').close();
